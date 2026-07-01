@@ -162,6 +162,7 @@ There is no problem with attributes of different commands having the same identi
 
 The message structure is defined as:
 * Protocol id: The user-defined protocol identifier. One id value (usually `~0`) is reserved for the built-in LCSF error protocol.
+* Protocol version: The user-defined protocol version number (see [Protocol Versioning](#protocol-versioning)). It lets a receiver reject a message coming from an incompatible version of the protocol.
 * Command id: The user-defined command identifier of the command being sent.
 * Attribute number: The command's number of attributes.
 * 1st Attribute id: The user-defined identifier of one of the command attributes.
@@ -198,6 +199,7 @@ The following diagram sums up how a message is formatted:
 
 Below is the standard representation for the different LCSF message components:
 * Protocol id: `16 bits`, `65535` possible values - `0xFFFF` reserved for LCSF error protocol.
+* Protocol version: `16 bits`, `65536` possible values.
 * Command id: `16 bits`, `65536` possible values.
 * Attribute number: `16 bits`, up to `65535` attributes per command.
 * Attribute id: `15 bits`, `32768` possible values - MSB used by complexity flag.
@@ -206,13 +208,14 @@ Below is the standard representation for the different LCSF message components:
 * Data payload: User defined, in the limit of the payload size capabilities.
 
 This means that small message sizes are:
-* Simple command: `6 bytes`.
-* Command with a simple attribute: `10 bytes + payload size`.
+* Simple command: `8 bytes`.
+* Command with a simple attribute: `12 bytes + payload size`.
 
 ### Smaller representation
 
 This smaller representation aims to reduce message overhead/size at the cost of representation space:
 * Protocol id: `8 bits`, `255` possible values - `0xFF` reserved for LCSF error protocol.
+* Protocol version: `8 bits`, `256` possible values.
 * Command id: `8 bits`, `256` possible values.
 * Attribute number: `8 bits`, up to `255` attributes per command.
 * Attribute id: `7 bits`, `128` possible values - MSB used by complexity flag.
@@ -221,8 +224,8 @@ This smaller representation aims to reduce message overhead/size at the cost of 
 * Data payload: User defined, in the limit of the payload size capabilities.
 
 In this representation, small message sizes are:
-* Simple command: `3 bytes`.
-* Command with a simple attribute: `5 bytes + payload size`.
+* Simple command: `4 bytes`.
+* Command with a simple attribute: `6 bytes + payload size`.
 
 ### Custom representations
 
@@ -233,7 +236,9 @@ In the future, other representations may be supported by the LCSF environment.
 
 You might run in a case where different systems will use different versions of the same protocol. If the different versions have the same identifier, it might lead to errors as one of the system might use a newer command that the other system doesn't understand.
 
-A simple way to avoid this issue is to change the protocol identifier each time the protocol is changed after initial deployment (e.g. using one byte for the version number).
+To handle this, every message carries a protocol version number, placed right after the protocol id (see [Protocol Message](#protocol-message)). The version is defined per protocol and should be bumped whenever the protocol is changed after initial deployment.
+
+On reception, the version is compared to the version expected by the receiver for that protocol. If they differ, the message is rejected and a `BAD_PROTOCOL_VERSION` error is reported (see [LCSF Error Protocol](#lcsf-error-protocol)). This lets incompatible versions be detected explicitly instead of causing silent misinterpretation of the payload.
 
 ## LCSF Error Protocol
 
@@ -241,7 +246,7 @@ LCSF has a built-in error protocol to report problems encountered while processi
 
 To report errors at a protocol level (eg: valid command received at wrong step of a sequence), you should either have a dedicated error command in your protocol or a dedicated error protocol.
 
-The protocol id is `0xFFFF` (standard representation). It has only one command "Error" with two mandatory attributes "Error location" and "Error type".
+The protocol id is `0xFFFF` (standard representation) and its protocol version is `0`. It has only one command "Error" with two mandatory attributes "Error location" and "Error type".
 * Error location indicates if the message has bad formatting or if it doesn't correspond to its protocol description
 * Error type gives more information on the error nature
 
@@ -285,4 +290,5 @@ Error_Type enum table if validation error:
 | `TOO_MANY_ATTRIBUTES`  | `0x03`     | More attributes received than expected |
 | `MISSING_NON_OPTIONAL` | `0x04`     | A non optional attribute is missing |
 | `WRONG_DATA_TYPE`      | `0x05`     | Attribute data is of wrong type/size |
+| `BAD_PROTOCOL_VERSION` | `0x06`     | Message protocol version doesn't match the expected version |
 | `UNKNOWN_ERROR`        | `0xFF`     | Unspecified error |
