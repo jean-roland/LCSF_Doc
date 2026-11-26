@@ -44,7 +44,7 @@ The main components of the LCSF Project are:
     2. A lightweight format to represent those protocols and their commands.
 * [LCSF C Stack](https://github.com/jean-roland/LCSF_C_Stack): An embedded-friendly LCSF implementation written in C, add it to your project to easily encode and decode LCSF messages.
 * [LCSF Stack Rust](https://github.com/jean-roland/LCSF_Stack_Rust): A memory-safe LCSF implementation written in Rust.
-* [LCSF Generator](https://github.com/jean-roland/LCSF_Generator): A C++/Qt graphic tool used to create, edit and deploy LCSF protocols. It generates code for the LCSF stacks and documentation (wiki and markdown format).
+* [LCSF Generator](https://github.com/jean-roland/LCSF_Generator): A C++/Qt graphic tool used to create, edit and deploy LCSF protocols. It generates code for the LCSF stacks and documentation (wiki, DokuWiki and markdown format), and adds struct types on top of the byte array (see [Structured Byte Arrays](#structured-byte-arrays)).
 
 For more information on the other components, check their respective documentation.
 
@@ -119,6 +119,14 @@ Float32 are 4 bytes long and float64 8 bytes long.
 
 Strings must be null-terminated, therefore their sizes are implicit.
 
+### Structured Byte Arrays
+
+A byte array can carry a record (struct) or an array of records. For LCSF it stays a byte array: the layout is a convention both ends share. LCSF Generator generates its encoding and decoding, its [README](https://github.com/jean-roland/LCSF_Generator#struct-types) details them:
+* Fields are packed in their declaration order, little endian, without padding. Their types are `(u)int8` to `(u)int64`, `float32`, `float64`, and the variable-length `varuint16/32/64` and `varint16/32/64`.
+* Fields can only be appended to a struct: a receiver reads the missing trailing fields of a shorter struct as 0, and ignores the extra bytes of a longer one.
+* An array of structs sends them back to back. When the struct is declared extensible, the array starts with the element size on one byte, so a receiver can step over the fields it doesn't know.
+* Variable-length fields use unsigned LEB128: 7 bits per byte from the least significant, the most significant bit set when more bytes follow. Signed ones are zigzag encoded first (`0`, `-1`, `1`, `-2` give `0`, `1`, `2`, `3`). A struct with variable-length fields must be extensible, and each element of its arrays starts with its own size on one byte.
+
 ### Command Sequence
 
 Protocols don't have an intrinsic notion of sequences. This must be handled at the application level, using a state machine or something similar.
@@ -129,8 +137,9 @@ Creating your protocol and defining the different commands and attributes is not
 
 * To respect strict self-containment of protocol layers, if you have an attribute type of undetermined size like byte array (e.g. a file data attribute), you must accompany it with a size attribute (e.g. a `uint32` or `uint64` file size attribute).
 One exception of this would be if you have fixed length array in your protocol (e.g. a SHA1 digest will always be 20 bytes) as the attribute itself will imply the size of the array.
-* An attribute can only appear once in a command or as a sub-attribute. Therefore, if you need to send multiple similar pieces of data, you should consider using an array attribute to regroup them.
+* An attribute can only appear once in a command or as a sub-attribute. Therefore, if you need to send multiple similar pieces of data, you should consider using an array attribute to regroup them. An array of structs gives records a typed layout (see [Structured Byte Arrays](#structured-byte-arrays)).
 * Complex attributes are costly, they take a few bytes to represent and a recursive call to process. You should only use them if the hierarchical data they carry has value and/or you don't know in advance the data you want to send. For example, if you want to *stream* any file system with LCSF, both conditions are met.
+* For a record that is always sent whole, a struct is cheaper than sub-attributes: one attribute header for the whole record instead of one per field, and no recursive call to process it.
 
 ### Wrapping-up
 
@@ -236,9 +245,18 @@ In the future, other representations may be supported by the LCSF environment.
 
 You might run in a case where different systems will use different versions of the same protocol. If the different versions have the same identifier, it might lead to errors as one of the system might use a newer command that the other system doesn't understand.
 
-To handle this, every message carries a protocol version number, placed right after the protocol id (see [Protocol Message](#protocol-message)). The version is defined per protocol and should be bumped whenever the protocol is changed after initial deployment.
+To handle this, every message carries a protocol version number, placed right after the protocol id (see [Protocol Message](#protocol-message)). The version is defined per protocol and should be bumped whenever the protocol changes in an incompatible way after initial deployment (see [Forward Compatibility](#forward-compatibility)).
 
 On reception, the version is compared to the version expected by the receiver for that protocol. If they differ, the message is rejected and a `BAD_PROTOCOL_VERSION` error is reported (see [LCSF Error Protocol](#lcsf-error-protocol)). This lets incompatible versions be detected explicitly instead of causing silent misinterpretation of the payload.
+
+### Forward Compatibility
+
+A receiver ignores the attributes and sub-attributes it doesn't know, instead of rejecting the message. This lets a protocol grow without a version bump:
+* Adding an optional attribute is a compatible change: older receivers ignore it, and newer receivers handle its absence in messages from older senders.
+* A new attribute must be optional: otherwise a newer receiver rejects the messages of an older sender with `MISSING_NON_OPTIONAL`.
+* Appending a field to a struct is compatible too, unless the struct is not extensible and is sent in an array (see [Structured Byte Arrays](#structured-byte-arrays)).
+
+Any other change is incompatible and needs a version bump: adding a new command, removing a mandatory attribute, making an attribute mandatory, changing a data type or a byte array layout, or reusing an identifier.
 
 ## LCSF Error Protocol
 
@@ -286,8 +304,8 @@ Error_Type enum table if validation error:
 |:-----------------------|:-----------|:------------|
 | `UNKNOWN_PROTOCOL_ID`  | `0x00`     | Unrecognized protocol id |
 | `UNKNOWN_COMMAND_ID`   | `0x01`     | Unrecognized command id |
-| `UNKNOWN_ATTRIBUTE_ID` | `0x02`     | Unrecognized attribute id |
-| `TOO_MANY_ATTRIBUTES`  | `0x03`     | More attributes received than expected |
+| `UNKNOWN_ATTRIBUTE_ID` | `0x02`     | Unrecognized attribute id, deprecated with [forward compatibility](#forward-compatibility) |
+| `TOO_MANY_ATTRIBUTES`  | `0x03`     | More attributes received than expected, deprecated with [forward compatibility](#forward-compatibility) |
 | `MISSING_NON_OPTIONAL` | `0x04`     | A non optional attribute is missing |
 | `WRONG_DATA_TYPE`      | `0x05`     | Attribute data is of wrong type/size |
 | `BAD_PROTOCOL_VERSION` | `0x06`     | Message protocol version doesn't match the expected version |
